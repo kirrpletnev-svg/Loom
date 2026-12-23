@@ -288,7 +288,8 @@ final class Painter {
             }
         }
         if let mask = shown?.revealMask {
-            mask.draw(c, visible: visible) { clipped, region in
+            let space = mask.fixed ? canvas.t.moved(frame.origin.x.native, frame.origin.y.native) : c.t
+            mask.draw(c, transform: space, visible: visible) { clipped, region in
                 paint(e, look, shown, clipped, bounds, radii, resting: resting, region)
             }
             return
@@ -494,7 +495,7 @@ final class Painter {
     func animated(_ e: Element) -> Shown? {
         guard animations.covers(e) else { return nil }
         let shown = shown(e)
-        guard shown.running || e.style.scrub != nil else { return nil }
+        guard shown.running || e.style.scrub != nil || shown.look.revealMask?.fixed == true else { return nil }
         if shown.running { again(1.0 / 60) }
         return shown.look
     }

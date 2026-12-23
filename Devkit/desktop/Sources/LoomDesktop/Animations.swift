@@ -52,6 +52,7 @@ extension LoomRotation3D: Blended {
 struct Turn: Blended {
     var sx = 1.0, sy = 1.0, angle = 0.0, x = 0.0, y = 0.0
     var spin = LoomRotation3D()
+    var matrix: LoomTransform3D?
     let anchor: CGPoint, inset: Insets
 
     init(_ e: Element) {
@@ -80,15 +81,20 @@ struct Turn: Blended {
         return out
     }
 
-    var facesAway: Bool { !spin.isZero && spin.transform.facesAway }
+    private var transform: LoomTransform3D? {
+        guard let matrix else { return spin.isZero ? nil : spin.transform }
+        return spin.isZero ? matrix : matrix.concatenating(spin.transform)
+    }
+
+    var facesAway: Bool { transform?.facesAway ?? false }
 
     func pose(_ frame: CGRect) -> Affine {
         let place = Affine.translation(Double(frame.minX), Double(frame.minY))
-        guard sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 || !spin.isZero else { return place }
+        guard sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 || !spin.isZero || matrix != nil else { return place }
         let width = max(0, frame.width - inset.horizontal), height = max(0, frame.height - inset.vertical)
         let w = Double(inset.leading + width * anchor.x), h = Double(inset.top + height * anchor.y)
         var pose = Affine.translation(-w, -h)
-        if !spin.isZero { pose = pose.then(Affine(flat: spin.transform.flattened(around: CGPoint(x: width * (0.5 - anchor.x), y: height * (0.5 - anchor.y))))) }
+        if let transform { pose = pose.then(Affine(flat: transform.flattened(around: CGPoint(x: width * (0.5 - anchor.x), y: height * (0.5 - anchor.y))))) }
         return pose.then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
     }
 }
@@ -261,7 +267,25 @@ private struct PathTrack {
     }
 }
 
+private struct GeometryTrack<Item> {
+    let values: [Item]
+    let segments: LoomKeyframeSegments
+
+    init?(_ values: [Item]?, in k: LoomKeyframes, named name: String) {
+        guard let values, values.count >= 2 else { return nil }
+        self.values = values
+        segments = LoomKeyframeSegments(count: values.count, in: k, named: name)
+    }
+
+    func sample(_ progress: Double, mix: (Item, Item, CGFloat) -> Item) -> Item? {
+        guard let part = segments.sample(at: progress), part.fraction.isFinite else { return nil }
+        return mix(values[part.from], values[part.to], CGFloat(part.fraction))
+    }
+}
+
 private struct DesktopKeyframes {
+    let matrix: GeometryTrack<LoomTransform3D>?
+    let maskRect: GeometryTrack<CGRect>?
     let hasMask: Bool
     let path: PathTrack?
     let source: LoomKeyframes
@@ -273,6 +297,8 @@ private struct DesktopKeyframes {
     let gradientAngle: LoomKeyframeTrack?
 
     init(_ k: LoomKeyframes, for element: Element, at now: Double) {
+        matrix = GeometryTrack(k.lists["matrix"]?.map { LoomTransform3D(loom: $0) ?? .identity }, in: k, named: "matrix")
+        maskRect = element.style.mask.isNull ? GeometryTrack(LoomKeyframeGeometryMath.maskRects(k), in: k, named: "maskRect") : nil
         path = element.style.pathData.isEmpty ? nil : PathTrack(k)
         gradientColors = GradientTrack<ColorRef?>(k, name: "gradientColors") { list in
             let colors = list.map { ColorRef($0) }
@@ -293,7 +319,8 @@ private struct DesktopKeyframes {
         var channels: [String: LoomKeyframeTrack] = [:]
         for name in ["x", "y", "rotation", "scale", "scaleX", "scaleY", "opacity", "cornerRadius", "width", "height"] {
             if let values = k.values[name], !values.isEmpty {
-                channels[name] = LoomKeyframeTrack(values, in: k, named: name)
+                let folded = matrix != nil && LoomKeyframeGeometryMath.foldsOffset(k, name)
+                channels[name] = LoomKeyframeTrack(values, in: k, named: folded ? "matrix" : name)
             }
         }
         hasMask = element.style.mask.isNull && k.values.keys.contains(where: LoomKeyframes.maskTracks.contains)
@@ -322,7 +349,12 @@ private struct DesktopKeyframes {
 
     func apply(_ e: Element, to look: inout Shown, palette: Palette, at now: Double) -> Bool {
         let scrub = e.style.scrub.map { Double($0) }
-        guard let u = scrub ?? clock.progress(at: now) else { return false }
+        guard let u = scrub ?? clock.progress(at: now) else {
+            if e.style.mask.isNull, let rect = maskRect?.values.last {
+                look.revealMask = KeyframeMask(rect: rect, radius: 0, inverted: false, fixed: true)
+            }
+            return false
+        }
         if gradientColors != nil || gradientStops != nil || gradientAngle != nil,
            let gradient = e.style.gradient.fields, let count = gradient["colors"]?.asList?.count, count > 0 {
             #if !os(Android)
@@ -336,7 +368,14 @@ private struct DesktopKeyframes {
             look.gradientStops = gradientStops?.sample(u, count: max(2, count)) { a, b, t in a + (b - a) * t }
         }
         if !e.style.pathData.isEmpty { look.pathFrame = path?.sample(u) }
-        guard look.pathFrame != nil || fill != nil || !tracks.isEmpty || look.gradientColors != nil || look.gradientStops != nil || look.gradientAngle != nil else { return false }
+        look.turn.matrix = matrix?.sample(u) { $0.interpolated(to: $1, by: $2) }
+        if e.style.mask.isNull, let rect = maskRect?.sample(u, mix: { a, b, t in
+            CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
+                   width: max(0, a.width + (b.width - a.width) * t), height: max(0, a.height + (b.height - a.height) * t))
+        }) {
+            look.revealMask = KeyframeMask(rect: rect, radius: 0, inverted: false, fixed: true)
+        }
+        guard look.turn.matrix != nil || look.revealMask != nil || look.pathFrame != nil || fill != nil || !tracks.isEmpty || look.gradientColors != nil || look.gradientStops != nil || look.gradientAngle != nil else { return false }
         func sample(_ name: String) -> Double? {
             guard let value = tracks[name]?.value(at: u), value.isFinite else { return nil }
             return value
@@ -360,7 +399,7 @@ private struct DesktopKeyframes {
             if !e.style.anchor.isNull { look.frame.origin.y += (look.frame.height - size) * look.turn.anchor.y }
             look.frame.size.height = size
         }
-        if hasMask, e.style.mask.isNull {
+        if hasMask, look.revealMask == nil, e.style.mask.isNull {
             let width = max(0, sample("maskWidth") ?? Double(look.frame.width))
             let height = max(0, sample("maskHeight") ?? Double(look.frame.height))
             let x = (Double(look.frame.width) - width) / 2 + (sample("maskX") ?? 0)

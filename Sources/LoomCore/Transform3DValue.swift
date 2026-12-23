@@ -19,4 +19,13 @@ public extension LoomTransform3D {
         self.init(m11: n[0], m12: n[1], m13: n[2], m14: n[3], m21: n[4], m22: n[5], m23: n[6], m24: n[7],
                   m31: n[8], m32: n[9], m33: n[10], m34: n[11], m41: n[12], m42: n[13], m43: n[14], m44: n[15])
     }
+
+    func interpolated(to b: LoomTransform3D, by k: CGFloat) -> LoomTransform3D {
+        func m(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + (y - x) * k }
+        return LoomTransform3D(
+            m11: m(self.m11, b.m11), m12: m(self.m12, b.m12), m13: m(self.m13, b.m13), m14: m(self.m14, b.m14),
+            m21: m(self.m21, b.m21), m22: m(self.m22, b.m22), m23: m(self.m23, b.m23), m24: m(self.m24, b.m24),
+            m31: m(self.m31, b.m31), m32: m(self.m32, b.m32), m33: m(self.m33, b.m33), m34: m(self.m34, b.m34),
+            m41: m(self.m41, b.m41), m42: m(self.m42, b.m42), m43: m(self.m43, b.m43), m44: m(self.m44, b.m44))
+    }
 }

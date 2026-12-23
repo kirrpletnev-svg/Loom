@@ -40,18 +40,19 @@ struct KeyframeMask {
     let rect: CGRect
     let radius: Double
     let inverted: Bool
+    var fixed = false
 
-    func draw(_ c: Canvas, visible: Area, _ body: (Canvas, Area) -> Void) {
-        let area = c.t.area(rect)
+    func draw(_ c: Canvas, transform t: Affine, visible: Area, _ body: (Canvas, Area) -> Void) {
+        let area = t.area(rect)
         if rect.isEmpty || !area.touches(visible) {
             if inverted { body(c, visible) }
             return
         }
-        if !inverted, radius == 0, c.t.isStraight {
+        if !inverted, radius == 0, t.isStraight {
             c.clipped(to: area) { body($0, visible.shared(area)) }
             return
         }
-        let t = c.t, origin = t.apply(rect.origin)
+        let origin = t.apply(rect.origin)
         loom_reveal_begin()
         body(c, visible)
         _ = loom_reveal_end(Float(rect.width), Float(rect.height), Float(radius), inverted, Float(t.a), Float(t.b), Float(t.c), Float(t.d), Float(origin.x), Float(origin.y))

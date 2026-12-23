@@ -57,6 +57,40 @@ final class AnimationTests: XCTestCase {
         XCTAssertNil(try box(".keyframes(shadowOpacity: [0, 1], duration: 1)").paint(2).wake)
     }
 
+    func testMatrixKeyframesUseTheAnchorAndApplyOffsetsOnce() throws {
+        let stage = try box(#".keyframes(matrix: [[1, 0, 0, 1, 0, 0], [2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 8, 6, 0, 1]], x: [0, 10], y: [0, 4], duration: 1, curve: "linear")"#)
+        XCTAssertNotNil(try stage.paint(2).wake)
+        let middle = try stage.paint(2.5).look
+        let transform = middle.turn.pose(middle.frame)
+        XCTAssertEqual(transform.apply(.zero), CGPoint(x: -1, y: -15))
+        XCTAssertEqual(transform.apply(CGPoint(x: 20, y: 20)), CGPoint(x: 29, y: 25))
+        let end = try stage.paint(3.1)
+        XCTAssertNil(end.wake)
+        XCTAssertEqual(end.look.turn.pose(end.look.frame).apply(.zero), .zero)
+    }
+
+    func testMaskRectHoldsItsFinalClipWithoutSchedulingFrames() throws {
+        let stage = try box(#".keyframes(maskRect: [[0, 0, 40, 40], [8, 3, 12, 22]], duration: 1, curve: "linear")"#)
+        XCTAssertNotNil(try stage.paint(2).wake)
+        let end = try stage.paint(3.1)
+        XCTAssertNil(end.wake)
+        let rect = CGRect(x: 8, y: 3, width: 12, height: 22)
+        XCTAssertEqual(end.look.revealMask?.rect, rect)
+        let boxElement = try XCTUnwrap(stage.find("box"))
+        XCTAssertEqual(stage.painter.animated(boxElement)?.revealMask?.rect, rect)
+    }
+
+    func testMatrixOnlySchedulesFramesAndRespectsReducedMotion() throws {
+        let stage = try box(#".anchor(.topLeading).keyframes(matrix: [[1, 0, 0, 1, 0, 0], [1, 0, 0, 1, 20, 10]], duration: 1, curve: "linear")"#)
+        XCTAssertNotNil(try stage.paint(2).wake)
+        let middle = try stage.paint(2.5).look
+        XCTAssertEqual(middle.turn.pose(middle.frame).apply(.zero), CGPoint(x: 10, y: 5))
+        stage.painter.reducesMotion = true
+        let reduced = try stage.paint(2.6)
+        XCTAssertNil(reduced.wake)
+        XCTAssertEqual(reduced.look.turn.pose(reduced.look.frame).apply(.zero), .zero)
+    }
+
     func testMaskKeyframesFollowSizeShiftsAndInversion() throws {
         let stage = try box(#".keyframes(maskWidth: [-10, 40], maskHeight: [10, 30], maskX: [-8, 4], maskY: [2, 10], maskRadius: [1, 23], maskInvert: true, duration: 1, curve: "linear")"#)
         XCTAssertNotNil(try stage.paint(2).wake)
