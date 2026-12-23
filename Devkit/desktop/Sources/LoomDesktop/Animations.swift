@@ -63,6 +63,7 @@ struct Turn: Blended {
         x = Double(s.offsetX)
         y = Double(s.offsetY)
         if s.rotation3D != .null, let rotation = LoomRotation3D(s.rotation3D) { spin = rotation }
+        if s.transform != .null, e.kind != .scene3D { matrix = LoomTransform3D(loom: s.transform) }
         anchor = s.transformAnchor
         switch e.kind {
         case .divider, .image, .media, .segments, .spinner, .svg: inset = s.padding
@@ -77,6 +78,9 @@ struct Turn: Blended {
         out.angle = angle + (to.angle - angle).remainder(dividingBy: 360) * t
         out.x = x.blended(to.x, t)
         out.y = y.blended(to.y, t)
+        if matrix != to.matrix {
+            out.matrix = (matrix ?? .identity).interpolated(to: to.matrix ?? .identity, by: CGFloat(t))
+        }
         if spin != to.spin { out.spin = spin.blended(to.spin, t) }
         return out
     }
@@ -368,14 +372,15 @@ private struct DesktopKeyframes {
             look.gradientStops = gradientStops?.sample(u, count: max(2, count)) { a, b, t in a + (b - a) * t }
         }
         if !e.style.pathData.isEmpty { look.pathFrame = path?.sample(u) }
-        look.turn.matrix = matrix?.sample(u) { $0.interpolated(to: $1, by: $2) }
+        let pose = matrix?.sample(u) { $0.interpolated(to: $1, by: $2) }
+        if let pose { look.turn.matrix = look.turn.matrix.map { pose.concatenating($0) } ?? pose }
         if e.style.mask.isNull, let rect = maskRect?.sample(u, mix: { a, b, t in
             CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
                    width: max(0, a.width + (b.width - a.width) * t), height: max(0, a.height + (b.height - a.height) * t))
         }) {
             look.revealMask = KeyframeMask(rect: rect, radius: 0, inverted: false, fixed: true)
         }
-        guard look.turn.matrix != nil || look.revealMask != nil || look.pathFrame != nil || fill != nil || !tracks.isEmpty || look.gradientColors != nil || look.gradientStops != nil || look.gradientAngle != nil else { return false }
+        guard pose != nil || look.revealMask != nil || look.pathFrame != nil || fill != nil || !tracks.isEmpty || look.gradientColors != nil || look.gradientStops != nil || look.gradientAngle != nil else { return false }
         func sample(_ name: String) -> Double? {
             guard let value = tracks[name]?.value(at: u), value.isFinite else { return nil }
             return value
@@ -410,8 +415,14 @@ private struct DesktopKeyframes {
         if let value = sample("blur") { look.blur = min(200, max(0, value)) }
         if let value = sample("shadowOpacity") { look.shadowOpacity = min(1, max(0, value)) }
         if let value = sample("opacity") { look.opacity = min(1, max(0, value)) }
-        if let value = sample("x") { look.turn.x = e.mirroredInParent ? -value : value }
-        if let value = sample("y") { look.turn.y = value }
+        if let value = sample("x") {
+            if pose != nil && LoomKeyframeGeometryMath.foldsOffset(source, "x") { look.turn.x += value }
+            else { look.turn.x = e.mirroredInParent ? -value : value }
+        }
+        if let value = sample("y") {
+            if pose != nil && LoomKeyframeGeometryMath.foldsOffset(source, "y") { look.turn.y += value }
+            else { look.turn.y = value }
+        }
         if let value = sample("rotation") { look.turn.angle = value }
         let scale = sample("scale")
         if let value = sample("scaleX") ?? scale { look.turn.sx = e.style.flipsForRightToLeft ? -value : value }

@@ -80,6 +80,15 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(stage.painter.animated(boxElement)?.revealMask?.rect, rect)
     }
 
+    func testMatrixFramesPrecedeTheModelAndFoldedOffsetsFollowIt() throws {
+        let stage = try box(#".anchor(.topLeading).transform(matrix: [2, 0, 0, 3, 1, 2]).offset(x: 4, y: 5).keyframes(matrix: [[1, 0, 0, 1, 0, 0], [1, 0, 0, 1, 10, 4]], x: [0, 6], y: [0, 8], duration: 1, curve: "linear")"#)
+        XCTAssertNotNil(try stage.paint(2).wake)
+        let middle = try stage.paint(2.5).look
+        XCTAssertEqual(middle.turn.pose(middle.frame).apply(.zero), CGPoint(x: 18, y: 17))
+        let end = try stage.paint(3.1).look
+        XCTAssertEqual(end.turn.pose(end.frame).apply(.zero), CGPoint(x: 5, y: 7))
+    }
+
     func testMatrixOnlySchedulesFramesAndRespectsReducedMotion() throws {
         let stage = try box(#".anchor(.topLeading).keyframes(matrix: [[1, 0, 0, 1, 0, 0], [1, 0, 0, 1, 20, 10]], duration: 1, curve: "linear")"#)
         XCTAssertNotNil(try stage.paint(2).wake)
